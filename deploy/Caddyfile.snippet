@@ -1,0 +1,9 @@
+casas.myownjarvis.uk {
+	tls {
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+	}
+	request_body {
+		max_size 100MB
+	}
+	reverse_proxy casas-app:8795
+}

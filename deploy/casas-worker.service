@@ -1,0 +1,15 @@
+[Unit]
+Description=Casas AI site build worker (one sandboxed OpenCode build at a time)
+After=docker.service docker-user-firewall.service
+Requires=docker.service
+
+[Service]
+User=admin
+WorkingDirectory=/home/admin/dev/casas
+Environment=DATA_DIR=/home/admin/services/casas/data
+ExecStart=/usr/bin/node builder/worker.mjs
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

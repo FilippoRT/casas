@@ -1,0 +1,17 @@
+# Casas web app. The AI build worker runs on the host (deploy/casas-worker.service)
+# because it starts sandboxed build containers; the app itself has no Docker access.
+services:
+  casas-app:
+    build: ../app
+    image: casas-app:latest
+    container_name: casas-app
+    restart: unless-stopped
+    mem_limit: 512m
+    volumes:
+      - /home/admin/services/casas/data:/data
+    networks:
+      - caddy-casas
+
+networks:
+  caddy-casas:
+    name: caddy-casas
