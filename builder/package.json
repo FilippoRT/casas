@@ -1,0 +1,14 @@
+{
+  "name": "casas-builder",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Host-side worker that builds finished house sites in a sandboxed container.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node worker.mjs",
+    "validate": "node validate.mjs"
+  }
+}
