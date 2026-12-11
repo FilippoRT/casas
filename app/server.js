@@ -7,6 +7,7 @@ import express from "express";
 import multer from "multer";
 import sharp from "sharp";
 
+import { renderSite } from "./templates/index.js";
 import { landingPage } from "./views/landing.js";
 import { previewPage } from "./views/preview.js";
 import { quizPage } from "./views/quiz.js";
@@ -17,7 +18,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(process.env.DATA_DIR || "data");
 const PORT = Number(process.env.PORT || 8795);
 const LEADS_DIR = path.join(DATA_DIR, "leads");
-const SITES_DIR = path.join(DATA_DIR, "sites");
 
 const ID_RE = /^[a-z0-9]{10}$/;
 const PHOTO_RE = /^\d{2}\.jpg$/;
@@ -51,7 +51,6 @@ class HttpError extends Error {
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 await mkdir(LEADS_DIR, { recursive: true });
-await mkdir(SITES_DIR, { recursive: true });
 
 function leadDir(id) {
   return path.join(LEADS_DIR, id);
@@ -90,6 +89,16 @@ async function readLead(id) {
   if (!ID_RE.test(String(id || ""))) return null;
   try {
     const raw = await readFile(leadFile(id), "utf8");
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function readContent(id) {
+  if (!ID_RE.test(String(id || ""))) return null;
+  try {
+    const raw = await readFile(path.join(leadDir(id), "content.json"), "utf8");
     return JSON.parse(raw);
   } catch {
     return null;
@@ -271,7 +280,7 @@ app.post(
       const lead = {
         id,
         createdAt: now,
-        status: "new",
+        status: "queued",
         statusUpdatedAt: now,
         attempts: 0,
         error: null,
@@ -302,8 +311,7 @@ app.post(
     const lead = await readLead(req.params.id);
     if (!lead) throw new HttpError(404, "Não encontrámos este imóvel.");
 
-    const canQueue = lead.status === "new" || (lead.status === "failed" && lead.attempts < 3);
-    if (canQueue) {
+    if (lead.status === "failed" && lead.attempts < 3) {
       lead.status = "queued";
       lead.statusUpdatedAt = new Date().toISOString();
       lead.error = null;
@@ -318,6 +326,7 @@ app.get(
   wrap(async (req, res) => {
     const lead = await readLead(req.params.id);
     if (!lead) throw new HttpError(404, "Não encontrámos este pedido.");
+    if (lead.status === "done") return res.redirect(303, `/s/${lead.id}/`);
     res.type("html").send(waitingPage(lead));
   })
 );
@@ -347,48 +356,44 @@ app.get("/p/:id/photos/:file", (req, res, next) => {
   });
 });
 
-function safeJoin(root, relative) {
-  const resolved = path.resolve(root, relative);
-  if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) return null;
-  return resolved;
-}
-
-const SITE_ROOT_RE = /^\/s\/([a-z0-9]{10})$/;
-const SITE_FILE_RE = /^\/s\/([a-z0-9]{10})\/(.*)$/;
-
-app.get(SITE_ROOT_RE, (req, res) => {
-  res.redirect(303, `/s/${req.params[0]}/`);
-});
+app.get(
+  "/s/:id/photos/:file",
+  wrap(async (req, res, next) => {
+    const { id, file } = req.params;
+    if (!ID_RE.test(id) || !PHOTO_RE.test(file)) {
+      throw new HttpError(404, "Fotografia não encontrada.");
+    }
+    const lead = await readLead(id);
+    if (!lead || lead.status !== "done") {
+      throw new HttpError(404, "Fotografia não encontrada.");
+    }
+    const target = path.join(leadDir(id), "photos", file);
+    res.sendFile(target, { headers: { "Cache-Control": "public, max-age=3600" } }, (err) => {
+      if (!err) return;
+      if (res.headersSent) return;
+      next(new HttpError(404, "Fotografia não encontrada."));
+    });
+  })
+);
 
 app.get(
-  SITE_FILE_RE,
-  wrap(async (req, res, next) => {
-    const id = req.params[0];
+  "/s/:id",
+  wrap(async (req, res) => {
+    const { id } = req.params;
+    if (!ID_RE.test(id)) throw new HttpError(404, "Site não encontrado.");
     const lead = await readLead(id);
     if (!lead || lead.status !== "done") throw new HttpError(404, "Site não encontrado.");
+    const content = await readContent(id);
+    if (!content) throw new HttpError(404, "Site não encontrado.");
 
-    let relative = req.params[1] || "";
-    try {
-      relative = decodeURIComponent(relative);
-    } catch {
-      throw new HttpError(404, "Ficheiro não encontrado.");
-    }
-    if (relative === "" || relative.endsWith("/")) relative += "index.html";
-
-    const root = path.join(SITES_DIR, id);
-    const target = safeJoin(root, relative);
-    if (!target) throw new HttpError(404, "Ficheiro não encontrado.");
-
-    try {
-      const info = await stat(target);
-      if (!info.isFile()) throw new Error("not a file");
-    } catch {
-      throw new HttpError(404, "Ficheiro não encontrado.");
-    }
-
-    res.sendFile(target, { headers: { "Cache-Control": "public, max-age=300" } }, (err) => {
-      if (err && !res.headersSent) next(err);
-    });
+    res.set("Cache-Control", "no-store");
+    res.type("html").send(
+      renderSite({
+        lead,
+        content,
+        baseUrl: `/s/${id}/`,
+      })
+    );
   })
 );
 

@@ -53,7 +53,7 @@
       stepEl.classList.add("fade-in");
     }
     dots.forEach((dot, index) => dot.classList.toggle("is-active", index === messageIndex));
-  }, 6000);
+  }, 3500);
 
   async function poll() {
     if (stopped) return;
@@ -73,8 +73,8 @@
     }
   }
 
-  const pollTimer = window.setInterval(poll, 5000);
-  window.setTimeout(poll, 2500);
+  const pollTimer = window.setInterval(poll, 2000);
+  window.setTimeout(poll, 800);
 
   window.addEventListener("pagehide", () => {
     stopped = true;

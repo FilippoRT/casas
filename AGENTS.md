@@ -113,6 +113,71 @@ the landing; use typography and simple shapes.
 Also: `app/Dockerfile` (node:24-alpine, non-root, `npm ci --omit=dev`), and
 `app/package.json` with a `start` script.
 
+## v2: template sites (current design, 2026-12-11)
+
+Sites are no longer written by an agent. They are fixed templates filled with the
+seller's answers, photos and a small block of AI-written content. Target: the site is
+ready about 15 s after the quiz, usually before the seller clicks "Quero o meu site".
+
+### Flow and statuses
+
+- `POST /api/leads` saves the lead with status `queued` (not `new`): the AI content job
+  starts at once, while the seller looks at the preview.
+- The worker sets `building`, then `done` (content ready) or `failed`.
+- "Quero o meu site" (`POST /p/<id>/build`) only redirects to `/w/<id>`; if the lead is
+  `failed` it re-queues it (max 3 attempts). `/w/<id>` redirects straight to `/s/<id>/`
+  when `done`.
+- `GET /s/<id>/` renders the site on request: `renderSite()` from `app/templates/index.js`
+  with the lead and `leads/<id>/content.json`. `GET /s/<id>/photos/<NN>.jpg` serves the
+  lead's photos. There is no `data/sites/` any more.
+
+### `leads/<id>/content.json` (written only by the worker)
+
+```json
+{
+  "template": "classico | moderno | natural",
+  "accent": "mar | oliva | terracota | salvia | areia | carvao",
+  "hero": "02.jpg",
+  "order": ["02.jpg", "01.jpg", "03.jpg"],
+  "captions": { "01.jpg": "Jardim", "02.jpg": "Sala de jantar", "03.jpg": "Fachada" },
+  "headline": "Moradia com jardim em Estoril",
+  "intro": "One sentence, max 160 chars.",
+  "description": ["Paragraph 1", "Paragraph 2"],
+  "source": "ai | fallback",
+  "model": "opencode/deepseek-v4.1-flash-free",
+  "generatedMs": 12850
+}
+```
+
+Rules the worker enforces before writing (fix or fall back, never write invalid data):
+`order` contains every photo exactly once; `hero` is one of them; every caption ≤ 40
+chars (missing ones become ""); `headline` ≤ 60; `intro` ≤ 160; 1-3 description
+paragraphs, each ≤ 600; unknown `template`/`accent` → defaults `classico`/`mar`.
+Strip any HTML tags from text fields. If the AI fails twice or takes > 90 s, write a
+deterministic fallback (uploaded order, generic pt-PT headline and description built
+from the answers, `source: "fallback"`) and still set `done`. A seller always gets a site.
+
+### Worker (`builder/worker.mjs`)
+
+- Up to 3 jobs at once. Each job: make 1024 px JPEG copies of the photos in
+  `data/builds/<id>/work/` plus `lead.json` (answers + photos only), then run
+  `docker run --rm` with the same sandbox flags as v1 and
+  `opencode run -m opencode/deepseek-v4.1-flash-free --variant low "<prompt>" -f 01.jpg -f 02.jpg ...`
+  (the message MUST come before the `-f` flags). Prompt: `builder/content-prompt.md`
+  with the answers appended as JSON. Parse the last JSON object in stdout.
+- 90 s timeout per attempt; one retry; then fallback.
+- The v1 agent build (`prompt.md`, `validate.mjs`) stays in the repo, unused.
+
+### Templates (`app/templates/`)
+
+`index.js` exports `renderSite({ lead, content, baseUrl })` returning a full HTML
+string, choosing `classico.js`, `moderno.js` or `natural.js`. Designed by Claude; the
+backend never edits them. Each is a self-contained page: hero, key facts, intro and
+description, highlights, gallery with lightbox, Google Maps embed, contact section,
+sticky contact button, footer. Every value is escaped.
+
+## v1 (retired): agent-built sites
+
 ## `builder/`: sandboxed AI site builder
 
 A host-side worker that picks `queued` leads one at a time and builds each site with

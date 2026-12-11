@@ -56,7 +56,7 @@ export function waitingPage(lead) {
           ${waitSteps.map((_, i) => `<span class="waiting-dot${i === 0 ? " is-active" : ""}"></span>`).join("")}
         </div>
         <p class="waiting-time">Tempo decorrido <strong id="elapsed">00:00</strong></p>
-        <p class="waiting-note">Costuma demorar alguns minutos. Pode manter esta página aberta ou guardá-la nos favoritos.</p>
+        <p class="waiting-note">Costuma demorar cerca de 15 segundos. Pode manter esta página aberta ou guardá-la nos favoritos.</p>
         <a class="text-link" href="/p/${esc(id)}">Ver a pré-visualização</a>
       </div>
       ${footer()}

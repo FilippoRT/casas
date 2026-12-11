@@ -28,7 +28,10 @@ export function previewPage(lead) {
   const status = lead.status;
 
   let cta;
-  if (status === "queued" || status === "building" || status === "done") {
+  if (status === "done") {
+    cta = `<a class="btn btn-primary btn-wide" href="/s/${esc(lead.id)}/">Quero o meu site</a>
+      <p class="cta-note">O seu site já está pronto. Abra-o e partilhe com quem procura casa.</p>`;
+  } else if (status === "queued" || status === "building") {
     cta = `<a class="btn btn-primary btn-wide" href="/w/${esc(lead.id)}">Ver o progresso do meu site</a>
       <p class="cta-note">O seu site está a ser preparado. Pode acompanhar aqui.</p>`;
   } else if (status === "failed" && lead.attempts >= 3) {
