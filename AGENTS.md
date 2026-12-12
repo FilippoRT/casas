@@ -159,6 +159,11 @@ from the answers, `source: "fallback"`) and still set `done`. A seller always ge
 
 ### Worker (`builder/worker.mjs`)
 
+- Content call (2026-12-12): direct Gemini API (`CONTENT_PROVIDER=gemini`, default model
+  `gemini-3.8-flash`, thinking low, JSON response, 25 s timeout), ~5 s with 6 photos; no
+  container. `GEMINI_API_KEY` comes from a private env file. The OpenCode path below
+  stays available with `CONTENT_PROVIDER=opencode` (free DeepSeek stalls >150 s with
+  several photos).
 - Up to 3 jobs at once. Each job: make 1024 px JPEG copies of the photos in
   `data/builds/<id>/work/` plus `lead.json` (answers + photos only), then run
   `docker run --rm` with the same sandbox flags as v1 and

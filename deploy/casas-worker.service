@@ -1,5 +1,5 @@
 [Unit]
-Description=Casas AI site build worker (one sandboxed OpenCode build at a time)
+Description=Casas content worker (one AI copy call per lead, templates fill the rest)
 After=docker.service docker-user-firewall.service
 Requires=docker.service
 
@@ -7,6 +7,8 @@ Requires=docker.service
 User=admin
 WorkingDirectory=/home/admin/dev/casas
 Environment=DATA_DIR=/home/admin/services/casas/data
+# GEMINI_API_KEY for the content call (private file, not in git)
+EnvironmentFile=/home/admin/services/casas/worker.env
 ExecStart=/usr/bin/node builder/worker.mjs
 Restart=always
 RestartSec=10

@@ -23,10 +23,19 @@ const ID_PATTERN = /^[a-z0-9]{10}$/;
 const PHOTO_PATTERN = /^\d{2}\.jpg$/;
 const CONTAINER_IMAGE = "casas-builder";
 const CONTAINER_NETWORK = "casas-sandbox";
+// Content provider: "gemini" (default, direct API call, ~5 s) or "opencode"
+// (free DeepSeek in the sandbox container; stalls for minutes with several photos).
+const CONTENT_PROVIDER = process.env.CONTENT_PROVIDER || "gemini";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const GEMINI_TIMEOUT_MS = 25 * 1000;
 const CONTENT_MODEL =
-  process.env.CONTENT_MODEL || "opencode/deepseek-v4.1-flash-free";
-// The free model throttles parallel calls; raise with a paid model.
-const MAX_CONCURRENT_JOBS = Number(process.env.MAX_JOBS || 1);
+  CONTENT_PROVIDER === "gemini"
+    ? `gemini/${GEMINI_MODEL}`
+    : process.env.CONTENT_MODEL || "opencode/deepseek-v4.1-flash-free";
+// The free OpenCode model throttles parallel calls; Gemini handles several at once.
+const MAX_CONCURRENT_JOBS = Number(
+  process.env.MAX_JOBS || (CONTENT_PROVIDER === "gemini" ? 3 : 1),
+);
 const POLL_INTERVAL_MS = 2000;
 const ATTEMPT_TIMEOUT_MS = 90 * 1000;
 const MAX_ATTEMPTS_PER_JOB = 2;
@@ -296,6 +305,66 @@ function dockerArgs({ id, workDir, prompt, photos, attempt }) {
   }
 
   return { args, containerName };
+}
+
+// Direct Gemini call: no agent, no tools, so no sandbox container. The reply is
+// data that is normalised and escaped before any page shows it.
+async function runGeminiAttempt({ workDir, prompt, photos, logPath, attempt }) {
+  const key = process.env.GEMINI_API_KEY;
+  const started = Date.now();
+  if (!key) {
+    await fsp.appendFile(logPath, "GEMINI_API_KEY is not set\n", "utf8");
+    log("GEMINI_API_KEY is not set; using fallback");
+    return { timedOut: false, code: 1, stdout: "" };
+  }
+  const parts = [
+    { text: `${prompt}\nThe photos follow in this order: ${photos.join(", ")}.` },
+  ];
+  for (const name of photos) {
+    const data = await fsp.readFile(path.join(workDir, name));
+    parts.push({ text: `Photo ${name}:` });
+    parts.push({ inline_data: { mime_type: "image/jpeg", data: data.toString("base64") } });
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            thinkingConfig: { thinkingLevel: "low" },
+          },
+        }),
+        signal: controller.signal,
+      },
+    );
+    const ms = Date.now() - started;
+    if (!response.ok) {
+      const detail = (await response.text()).replace(/\s+/g, " ").slice(0, 200);
+      await fsp.appendFile(logPath, `gemini attempt ${attempt}: HTTP ${response.status} in ${ms} ms: ${detail}\n`, "utf8");
+      log(`gemini attempt ${attempt}: HTTP ${response.status} in ${ms} ms`);
+      return { timedOut: false, code: response.status, stdout: "" };
+    }
+    const body = await response.json();
+    const text = (body?.candidates?.[0]?.content?.parts || [])
+      .filter((p) => typeof p.text === "string" && !p.thought)
+      .map((p) => p.text)
+      .join("");
+    await fsp.appendFile(logPath, `gemini attempt ${attempt}: HTTP 200 in ${ms} ms\n${text}\n`, "utf8");
+    log(`gemini attempt ${attempt}: HTTP 200 in ${ms} ms`);
+    return { timedOut: false, code: 0, stdout: text };
+  } catch (error) {
+    const timedOut = error?.name === "AbortError";
+    await fsp.appendFile(logPath, `gemini attempt ${attempt}: ${timedOut ? "timed out" : shortError(error)}\n`, "utf8");
+    return { timedOut, code: timedOut ? null : 1, stdout: "" };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function killContainer(name) {
@@ -689,7 +758,8 @@ async function executeJob(lead, startedAt) {
         "utf8",
       );
 
-      const result = await runAttempt({
+      const run = CONTENT_PROVIDER === "gemini" ? runGeminiAttempt : runAttempt;
+      const result = await run({
         id,
         workDir,
         prompt,
@@ -698,12 +768,14 @@ async function executeJob(lead, startedAt) {
         attempt,
       });
       if (result.timedOut) {
-        lastError = new Error(`content call timed out after ${ATTEMPT_TIMEOUT_MS} ms`);
+        lastError = new Error(
+          `content call timed out after ${CONTENT_PROVIDER === "gemini" ? GEMINI_TIMEOUT_MS : ATTEMPT_TIMEOUT_MS} ms`,
+        );
         log(`${id}: attempt ${attempt} timed out`);
         continue;
       }
       if (result.code !== 0) {
-        lastError = new Error(`opencode exited with code ${result.code}`);
+        lastError = new Error(`${CONTENT_PROVIDER} call failed with code ${result.code}`);
         log(`${id}: attempt ${attempt} exited with code ${result.code}`);
         continue;
       }
